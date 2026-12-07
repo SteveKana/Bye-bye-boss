@@ -20,6 +20,9 @@ export const useFreeCvStore = defineStore('freeCv', () => {
   // Passages the visitor already read and edited (headline, summary): they
   // lose their "reworded by the AI" highlight.
   const reviewed = ref({})
+  // Suggestions the visitor ticked, by id (see `suggestions`). Nothing is
+  // ticked at first: the CV only takes what the visitor says is true.
+  const accepted = ref({})
   // True once the PDF was downloaded (the signup page says so).
   const downloaded = ref(false)
   const status = ref(null)
@@ -59,6 +62,7 @@ export const useFreeCvStore = defineStore('freeCv', () => {
       offerText.value = text
       result.value = cv
       reviewed.value = {}
+      accepted.value = {}
       downloaded.value = false
       adviceBasis.value = contentKey(cv)
       persist()
@@ -67,6 +71,124 @@ export const useFreeCvStore = defineStore('freeCv', () => {
       generating.value = false
     }
   }
+
+  // ---- Suggestions ---------------------------------------------------------
+  // What the AI proposes, one by one, for the visitor to tick. `result` is the
+  // full proposal; the CV that is shown as accepted and printed is `finalCv`.
+  const same = (a, b) => norm(a) === norm(b)
+  function norm(text) {
+    return String(text || '')
+      .toLowerCase()
+      .replace(/\s+/g, ' ')
+      .trim()
+  }
+
+  // Ordered as the CV reads (headline, summary, experiences, skills). Each:
+  // { id, kind: 'reword' | 'add', section, where, before, after, why }.
+  const suggestions = computed(() => {
+    const cv = result.value
+    if (!cv) return []
+    const list = []
+    if (cv.headline?.trim() && !same(cv.headline, cv.original_headline)) {
+      list.push({
+        id: 'headline',
+        kind: cv.original_headline?.trim() ? 'reword' : 'add',
+        section: 'headline',
+        before: cv.original_headline || '',
+        after: cv.headline,
+        why: '',
+      })
+    }
+    if (cv.summary?.trim() && !same(cv.summary, cv.original_summary)) {
+      list.push({
+        id: 'summary',
+        kind: cv.original_summary?.trim() ? 'reword' : 'add',
+        section: 'summary',
+        before: cv.original_summary || '',
+        after: cv.summary,
+        why: (cv.summary_why || '').replace(/^Pourquoi( ce résumé)?\s*:\s*/i, ''),
+      })
+    }
+    cv.experiences.forEach((exp, e) => {
+      exp.bullets.forEach((bullet, b) => {
+        if (!bullet.text.trim()) return
+        if (bullet.status === 'modified' && !same(bullet.text, bullet.original_text)) {
+          list.push({
+            id: `b:${e}:${b}`,
+            kind: 'reword',
+            section: 'experience',
+            where: [exp.title, exp.company].filter(Boolean).join(' · '),
+            before: bullet.original_text || '',
+            after: bullet.text,
+            why: bullet.why || '',
+          })
+        } else if (bullet.status === 'added') {
+          list.push({
+            id: `b:${e}:${b}`,
+            kind: 'add',
+            section: 'experience',
+            where: [exp.title, exp.company].filter(Boolean).join(' · '),
+            before: '',
+            after: bullet.text,
+            why: bullet.why || '',
+          })
+        }
+      })
+    })
+    cv.skills.forEach((skill, i) => {
+      if (skill.added && skill.skill.trim()) {
+        list.push({
+          id: `s:${i}`,
+          kind: 'add',
+          section: 'skill',
+          before: '',
+          after: skill.skill,
+          why: '',
+        })
+      }
+    })
+    return list
+  })
+
+  const acceptedCount = computed(() => suggestions.value.filter((s) => accepted.value[s.id]).length)
+
+  function toggleSuggestion(id) {
+    accepted.value = { ...accepted.value, [id]: !accepted.value[id] }
+    persist()
+  }
+  // Everything ticked, or (when it all is already) nothing.
+  function toggleAllSuggestions() {
+    const all = acceptedCount.value === suggestions.value.length
+    accepted.value = Object.fromEntries(suggestions.value.map((s) => [s.id, !all]))
+    persist()
+  }
+
+  // The CV with only the ticked suggestions: what is printed. Whatever is not
+  // ticked goes back to the candidate's own text (or disappears, for an
+  // addition).
+  const finalCv = computed(() => {
+    const cv = result.value
+    if (!cv) return null
+    const copy = JSON.parse(JSON.stringify(cv))
+    const on = (id) => !!accepted.value[id]
+    if (!on('headline')) copy.headline = cv.original_headline || ''
+    if (!on('summary')) copy.summary = cv.original_summary || ''
+    copy.summary_why = ''
+    copy.experiences.forEach((exp, e) => {
+      exp.bullets = exp.bullets
+        .map((bullet, b) => {
+          const id = `b:${e}:${b}`
+          if (bullet.status === 'added' && !on(id)) return null
+          if (bullet.status === 'modified' && !on(id)) {
+            return { ...bullet, text: bullet.original_text || bullet.text, status: 'unchanged' }
+          }
+          return bullet
+        })
+        .filter(Boolean)
+    })
+    copy.skills = copy.skills.filter((skill, i) => !skill.added || on(`s:${i}`))
+    return copy
+  })
 
   // What the advice depends on: the CV content, ignoring blank rows.
   function contentKey(cv = result.value) {
@@ -113,7 +235,7 @@ export const useFreeCvStore = defineStore('freeCv', () => {
     const blob = await useApi()('public/cv-adapter/pdf', {
       method: 'POST',
       query: { template },
-      body: cleaned(),
+      body: cleaned(finalCv.value),
       responseType: 'blob',
     })
     const url = URL.createObjectURL(blob)
@@ -139,6 +261,7 @@ export const useFreeCvStore = defineStore('freeCv', () => {
           result: result.value,
           adviceBasis: adviceBasis.value,
           reviewed: reviewed.value,
+          accepted: accepted.value,
           downloaded: downloaded.value,
         })
       )
@@ -159,6 +282,7 @@ export const useFreeCvStore = defineStore('freeCv', () => {
       result.value = saved.result
       adviceBasis.value = saved.adviceBasis || contentKey(saved.result)
       reviewed.value = saved.reviewed || {}
+      accepted.value = saved.accepted || {}
       downloaded.value = !!saved.downloaded
     } catch {
       // Unreadable: start from the form.
@@ -173,6 +297,7 @@ export const useFreeCvStore = defineStore('freeCv', () => {
     result.value = null
     adviceBasis.value = ''
     reviewed.value = {}
+    accepted.value = {}
     downloaded.value = false
     if (import.meta.client) {
       try {
@@ -191,6 +316,7 @@ export const useFreeCvStore = defineStore('freeCv', () => {
     result.value = null
     adviceBasis.value = ''
     reviewed.value = {}
+    accepted.value = {}
     downloaded.value = false
     if (import.meta.client) {
       try {
@@ -207,6 +333,12 @@ export const useFreeCvStore = defineStore('freeCv', () => {
     offerTitle,
     result,
     reviewed,
+    accepted,
+    suggestions,
+    acceptedCount,
+    finalCv,
+    toggleSuggestion,
+    toggleAllSuggestions,
     downloaded,
     status,
     generating,
