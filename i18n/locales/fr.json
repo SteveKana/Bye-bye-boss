@@ -1008,7 +1008,8 @@
       "keep_title": "Garde ce CV et reçois les offres qui te correspondent",
       "keep_text": "Crée ton compte gratuit : ton CV est repris dans ton profil et chaque matin, on te propose les offres les plus proches.",
       "keep_cta": "Garder mon CV",
-      "empty": "Aucune piste à cocher."
+      "empty": "Aucune piste à cocher.",
+      "edit_auto": "Si tu modifies un texte proposé, la piste se coche toute seule."
     }
   }
 }

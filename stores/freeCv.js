@@ -50,6 +50,25 @@ export const useFreeCvStore = defineStore('freeCv', () => {
     return page.text
   }
 
+  // Every line and skill gets a stable id, so a tick keeps pointing at the same
+  // line when the visitor adds or deletes others.
+  let uidCounter = 0
+  function newUid() {
+    uidCounter += 1
+    return `${Date.now().toString(36)}${uidCounter}`
+  }
+  function withUids(cv) {
+    cv.experiences.forEach((exp) =>
+      exp.bullets.forEach((bullet) => {
+        if (!bullet.uid) bullet.uid = newUid()
+      })
+    )
+    cv.skills.forEach((skill) => {
+      if (!skill.uid) skill.uid = newUid()
+    })
+    return cv
+  }
+
   async function generate({ cvFile, text, captchaToken }) {
     generating.value = true
     try {
@@ -60,7 +79,7 @@ export const useFreeCvStore = defineStore('freeCv', () => {
       const cv = await useApi()('public/cv-adapter/generate', { method: 'POST', body })
       file.value = cvFile
       offerText.value = text
-      result.value = cv
+      result.value = withUids(cv)
       reviewed.value = {}
       accepted.value = {}
       downloaded.value = false
@@ -109,12 +128,12 @@ export const useFreeCvStore = defineStore('freeCv', () => {
         why: (cv.summary_why || '').replace(/^Pourquoi( ce résumé)?\s*:\s*/i, ''),
       })
     }
-    cv.experiences.forEach((exp, e) => {
-      exp.bullets.forEach((bullet, b) => {
+    cv.experiences.forEach((exp) => {
+      exp.bullets.forEach((bullet) => {
         if (!bullet.text.trim()) return
         if (bullet.status === 'modified' && !same(bullet.text, bullet.original_text)) {
           list.push({
-            id: `b:${e}:${b}`,
+            id: `b:${bullet.uid}`,
             kind: 'reword',
             section: 'experience',
             where: [exp.title, exp.company].filter(Boolean).join(' · '),
@@ -124,7 +143,7 @@ export const useFreeCvStore = defineStore('freeCv', () => {
           })
         } else if (bullet.status === 'added') {
           list.push({
-            id: `b:${e}:${b}`,
+            id: `b:${bullet.uid}`,
             kind: 'add',
             section: 'experience',
             where: [exp.title, exp.company].filter(Boolean).join(' · '),
@@ -135,10 +154,10 @@ export const useFreeCvStore = defineStore('freeCv', () => {
         }
       })
     })
-    cv.skills.forEach((skill, i) => {
+    cv.skills.forEach((skill) => {
       if (skill.added && skill.skill.trim()) {
         list.push({
-          id: `s:${i}`,
+          id: `s:${skill.uid}`,
           kind: 'add',
           section: 'skill',
           before: '',
@@ -150,12 +169,50 @@ export const useFreeCvStore = defineStore('freeCv', () => {
     return list
   })
 
+  const suggestionById = computed(() => Object.fromEntries(suggestions.value.map((s) => [s.id, s])))
+
   const acceptedCount = computed(() => suggestions.value.filter((s) => accepted.value[s.id]).length)
 
   function toggleSuggestion(id) {
     accepted.value = { ...accepted.value, [id]: !accepted.value[id] }
     persist()
   }
+  function acceptSuggestion(id) {
+    if (accepted.value[id]) return
+    accepted.value = { ...accepted.value, [id]: true }
+  }
+  // The visitor retyped the headline or the summary. When it was not a
+  // suggestion, the new text becomes the CV's own text (no card appears); when
+  // it was, the retyped proposal is what they take (the card gets ticked).
+  function editHeadline(text) {
+    const wasSuggestion = suggestions.value.some((s) => s.id === 'headline')
+    result.value.headline = text
+    if (wasSuggestion) acceptSuggestion('headline')
+    else result.value.original_headline = text
+  }
+  function editSummary(text) {
+    const wasSuggestion = suggestions.value.some((s) => s.id === 'summary')
+    result.value.summary = text
+    if (wasSuggestion) acceptSuggestion('summary')
+    else result.value.original_summary = text
+  }
+  function addBullet(exp) {
+    exp.bullets.push({
+      uid: newUid(),
+      text: '',
+      status: 'unchanged',
+      original_text: null,
+      why: '',
+      context: false,
+    })
+  }
+  function addSkill(label) {
+    const clean = label.trim()
+    if (!clean) return
+    if (result.value.skills.some((s) => s.skill.toLowerCase() === clean.toLowerCase())) return
+    result.value.skills.push({ uid: newUid(), skill: clean, added: false, category: '' })
+  }
+
   // Everything ticked, or (when it all is already) nothing.
   function toggleAllSuggestions() {
     const all = acceptedCount.value === suggestions.value.length
@@ -174,10 +231,10 @@ export const useFreeCvStore = defineStore('freeCv', () => {
     if (!on('headline')) copy.headline = cv.original_headline || ''
     if (!on('summary')) copy.summary = cv.original_summary || ''
     copy.summary_why = ''
-    copy.experiences.forEach((exp, e) => {
+    copy.experiences.forEach((exp) => {
       exp.bullets = exp.bullets
-        .map((bullet, b) => {
-          const id = `b:${e}:${b}`
+        .map((bullet) => {
+          const id = `b:${bullet.uid}`
           if (bullet.status === 'added' && !on(id)) return null
           if (bullet.status === 'modified' && !on(id)) {
             return { ...bullet, text: bullet.original_text || bullet.text, status: 'unchanged' }
@@ -186,7 +243,7 @@ export const useFreeCvStore = defineStore('freeCv', () => {
         })
         .filter(Boolean)
     })
-    copy.skills = copy.skills.filter((skill, i) => !skill.added || on(`s:${i}`))
+    copy.skills = copy.skills.filter((skill) => !skill.added || on(`s:${skill.uid}`))
     return copy
   })
 
@@ -279,7 +336,7 @@ export const useFreeCvStore = defineStore('freeCv', () => {
       if (!saved?.result) return
       offerText.value = saved.offerText || ''
       offerTitle.value = saved.offerTitle || ''
-      result.value = saved.result
+      result.value = withUids(saved.result)
       adviceBasis.value = saved.adviceBasis || contentKey(saved.result)
       reviewed.value = saved.reviewed || {}
       accepted.value = saved.accepted || {}
@@ -335,9 +392,15 @@ export const useFreeCvStore = defineStore('freeCv', () => {
     reviewed,
     accepted,
     suggestions,
+    suggestionById,
     acceptedCount,
     finalCv,
     toggleSuggestion,
+    acceptSuggestion,
+    editHeadline,
+    editSummary,
+    addBullet,
+    addSkill,
     toggleAllSuggestions,
     downloaded,
     status,

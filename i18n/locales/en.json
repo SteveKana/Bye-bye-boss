@@ -1008,7 +1008,8 @@
       "keep_title": "Keep this CV and get the jobs that fit you",
       "keep_text": "Create your free account: your CV goes into your profile and every morning we suggest the closest jobs.",
       "keep_cta": "Keep my CV",
-      "empty": "No suggestion to tick."
+      "empty": "No suggestion to tick.",
+      "edit_auto": "If you edit a proposed text, its suggestion gets ticked by itself."
     }
   }
 }

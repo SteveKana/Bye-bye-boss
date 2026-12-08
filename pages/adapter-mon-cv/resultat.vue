@@ -135,6 +135,15 @@ function keep() {
               {{ $t('freecv.review.added') }}
             </div>
           </div>
+          <div
+            class="flex items-start gap-2.5 rounded-[14px] border-2 border-ink bg-[#F3F1FF] px-3.5 py-2.5 text-[13px] font-semibold text-ink/80"
+          >
+            <span aria-hidden="true">✏️</span>
+            <span>
+              {{ $t('freecv.result.edit_hint') }}
+              {{ $t('freecv.review.edit_auto') }}
+            </span>
+          </div>
           <FreecvRevisionPreview />
         </div>
 
